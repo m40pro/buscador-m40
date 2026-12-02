@@ -13,7 +13,7 @@ Buscador de archivos para macOS al estilo de *Everything* de Windows: encuentra 
 - **Búsqueda tolerante.** No importan las tildes ni las mayúsculas: `cancion` encuentra `Canción`.
 - **Filtros de un clic.** Carpetas, audio, video, imagen, documento, comprimido o app; casillas para mostrar u ocultar archivos ocultos y del sistema.
 - **Vista previa al hacer clic.** Audio y video se reproducen, las imágenes se ven y las carpetas muestran su contenido.
-- **Clic derecho:** abrir, mostrar en Finder, vista rápida, copiar ruta o nombre, mover a la papelera (con confirmación).
+- **Clic derecho, como en Finder:** abrir, abrir con, mostrar en Finder, vista rápida, obtener información, copiar (⌘C, para pegar en cualquier carpeta), mover a…, renombrar, comprimir, copiar ruta o nombre, abrir en Terminal, compartir y mover a la papelera (con confirmación).
 - **Arrastrar y soltar** resultados en cualquier app (DaVinci Resolve, Finder, etc.).
 - **Atajo global ⌘ + Espacio** para mostrar u ocultar la ventana desde cualquier app.
 - **Exclusiones editables** y opción de abrir al iniciar sesión.
@@ -71,7 +71,7 @@ A file search app for macOS in the spirit of *Everything* for Windows: it finds 
 - **Forgiving search.** Accents and case don't matter: `cancion` finds `Canción`.
 - **One-click filters.** Folders, audio, video, image, document, archive or app; toggles for hidden and system files.
 - **Preview on click.** Audio and video play, images display, folders list their contents.
-- **Right click:** open, show in Finder, Quick Look, copy path or name, move to Trash (with confirmation).
+- **Right click, like in Finder:** open, open with, show in Finder, Quick Look, get info, copy (⌘C, to paste in any folder), move to…, rename, compress, copy path or name, open in Terminal, share and move to Trash (with confirmation).
 - **Drag and drop** results into any app (DaVinci Resolve, Finder, etc.).
 - **Global ⌘ + Space shortcut** to show or hide the window from any app.
 - **Editable exclusions** and an option to open at login.

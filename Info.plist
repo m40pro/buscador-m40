@@ -12,6 +12,7 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Buscador M40 usa Finder para mostrar la ventana "Obtener información" de los archivos.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>
