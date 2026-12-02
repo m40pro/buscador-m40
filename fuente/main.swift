@@ -8,6 +8,7 @@ import QuickLook
 import QuickLookThumbnailing
 import CoreServices
 import Carbon.HIToolbox
+import UniformTypeIdentifiers
 
 // MARK: - Atajo global (⌘ + Espacio)
 
@@ -801,6 +802,9 @@ final class Modelo: ObservableObject {
     @Published var paqTxt = UserDefaults.standard.string(forKey: "noEntrar") ?? Exclusiones.defNoEntrar
     @Published var alInicio = FileManager.default.fileExists(atPath: Modelo.agente.path)
     var aBorrar: [Fila] = []
+    @Published var renombrando: Fila?
+    @Published var pedirNombre = false
+    @Published var nuevoNombre = ""
     var gen = 0
     var ultimoRefresco = Date.distantPast
     var refrescoPendiente = false
@@ -875,6 +879,151 @@ final class Modelo: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
     }
+    // MARK: operaciones de archivo (como en Finder)
+
+    func urls(_ ids: Set<Int32>) -> [URL] { elegidas(ids).map { $0.url } }
+
+    /// Avisa al índice de lo que cambió para que se refleje sin esperar.
+    func avisarCambios(_ rutas: [String]) {
+        if !rutas.isEmpty { motor.iq.async { self.motor.eventos(rutas) } }
+    }
+
+    /// "archivo.ext" → "archivo copia.ext", "archivo copia 2.ext"… sin pisar nada.
+    func nombreLibre(_ carpeta: URL, _ nombre: String, copia: Bool) -> URL {
+        let fm = FileManager.default
+        let u = carpeta.appendingPathComponent(nombre)
+        if !copia && !fm.fileExists(atPath: u.path) { return u }
+        let ext = u.pathExtension
+        let base = u.deletingPathExtension().lastPathComponent
+        var n = 1
+        while true {
+            let sufijo = n == 1 ? " copia" : " copia \(n)"
+            let c = carpeta.appendingPathComponent(base + sufijo + (ext.isEmpty ? "" : "." + ext))
+            if !fm.fileExists(atPath: c.path) { return c }
+            n += 1
+        }
+    }
+
+    /// Copia los archivos al portapapeles: se pegan en Finder, el escritorio u otras apps con ⌘V.
+    func copiarArchivos(_ ids: Set<Int32>) {
+        let u = urls(ids)
+        if u.isEmpty { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(u as [NSURL])
+        estado = u.count == 1 ? "Copiado: \(u[0].lastPathComponent). Pégalo con ⌘V donde quieras." : "Copiados \(u.count) elementos. Pégalos con ⌘V donde quieras."
+    }
+
+    func elegirCarpeta(_ titulo: String) -> URL? {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        p.prompt = titulo
+        return p.runModal() == .OK ? p.url : nil
+    }
+
+    func copiarA(_ ids: Set<Int32>, mover: Bool) {
+        let origen = urls(ids)
+        if origen.isEmpty { return }
+        guard let destino = elegirCarpeta(mover ? "Mover aquí" : "Copiar aquí") else { return }
+        var cambios: [String] = []
+        var fallos = 0
+        for u in origen {
+            let d = nombreLibre(destino, u.lastPathComponent, copia: false)
+            do {
+                if mover { try FileManager.default.moveItem(at: u, to: d); cambios.append(u.path) }
+                else { try FileManager.default.copyItem(at: u, to: d) }
+                cambios.append(d.path)
+            } catch { fallos += 1 }
+        }
+        estado = fallos > 0 ? "No se pudieron \(mover ? "mover" : "copiar") \(fallos) elemento(s)"
+                            : "\(mover ? "Movido(s)" : "Copiado(s)") a \(destino.path)"
+        avisarCambios(cambios)
+    }
+
+    func pedirRenombre(_ ids: Set<Int32>) {
+        guard let f = elegidas(ids).first else { return }
+        renombrando = f
+        nuevoNombre = f.nombre
+        pedirNombre = true
+    }
+
+    func renombrar() {
+        guard let f = renombrando else { return }
+        renombrando = nil
+        let n = nuevoNombre.trimmingCharacters(in: .whitespaces)
+        if n.isEmpty || n == f.nombre || n.contains("/") { return }
+        let d = f.url.deletingLastPathComponent().appendingPathComponent(n)
+        if FileManager.default.fileExists(atPath: d.path) { estado = "Ya existe un elemento llamado \(n) en esa carpeta"; return }
+        do {
+            try FileManager.default.moveItem(at: f.url, to: d)
+            avisarCambios([f.ruta, d.path])
+        } catch {
+            estado = "No se pudo renombrar: \(error.localizedDescription)"
+        }
+    }
+
+    func comprimir(_ ids: Set<Int32>) {
+        let origen = urls(ids)
+        estado = "Comprimiendo…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            var hechos: [String] = []
+            for u in origen {
+                let zip = self.nombreLibre(u.deletingLastPathComponent(), u.lastPathComponent + ".zip", copia: false)
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                p.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", u.path, zip.path]
+                if (try? p.run()) != nil { p.waitUntilExit(); if p.terminationStatus == 0 { hechos.append(zip.path) } }
+            }
+            DispatchQueue.main.async {
+                self.estado = hechos.count == origen.count ? "Comprimido: \(hechos.count) archivo(s) .zip" : "Algunos elementos no se pudieron comprimir"
+                self.avisarCambios(hechos)
+            }
+        }
+    }
+
+    func apps(para u: URL) -> [URL] {
+        let pred = NSWorkspace.shared.urlForApplication(toOpen: u)
+        var r = NSWorkspace.shared.urlsForApplications(toOpen: u)
+        if let pred { r.removeAll { $0 == pred }; r.insert(pred, at: 0) }
+        return Array(r.prefix(15))
+    }
+
+    func abrirCon(_ ids: Set<Int32>, _ app: URL) {
+        NSWorkspace.shared.open(urls(ids), withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func elegirAppYAbrir(_ ids: Set<Int32>) {
+        let p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        p.allowedContentTypes = [.application]
+        p.prompt = "Abrir"
+        if p.runModal() == .OK, let a = p.url { abrirCon(ids, a) }
+    }
+
+    func obtenerInformacion(_ ids: Set<Int32>) {
+        let lista = urls(ids).prefix(10).map { "POSIX file \"" + $0.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        if lista.isEmpty { return }
+        let src = "tell application \"Finder\"\nactivate\n" + lista.map { "open information window of (\($0) as alias)" }.joined(separator: "\n") + "\nend tell"
+        var err: NSDictionary?
+        NSAppleScript(source: src)?.executeAndReturnError(&err)
+        if err != nil { estado = "Para ver la información, permite que Buscador M40 controle Finder en Ajustes → Privacidad → Automatización" }
+    }
+
+    func abrirTerminal(_ ids: Set<Int32>) {
+        guard let f = elegidas(ids).first else { return }
+        let carpeta = f.dir ? f.url : f.url.deletingLastPathComponent()
+        if let t = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+            NSWorkspace.shared.open([carpeta], withApplicationAt: t, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    func compartir(_ ids: Set<Int32>, _ i: Int) {
+        let u = urls(ids)
+        let s = NSSharingService.sharingServices(forItems: u)
+        if i < s.count { s[i].perform(withItems: u) }
+    }
+
     func pedirBorrado(_ ids: Set<Int32>) {
         aBorrar = elegidas(ids)
         if !aBorrar.isEmpty { confirmar = true }
@@ -1006,9 +1155,11 @@ struct Panel: View {
                     Button("Mostrar en Finder") { m.mostrar([f.id]) }
                 }
                 HStack {
+                    Button("Copiar") { m.copiarArchivos([f.id]) }
                     Button("Copiar ruta") { m.copiar(f.ruta) }
                     Button("Vista rápida") { m.ql = f.url }
                 }
+                Button("Renombrar…") { m.pedirRenombre([f.id]) }
                 Button("Mover a la papelera") { m.pedirBorrado([f.id]) }
             }
             .padding(12)
@@ -1113,6 +1264,13 @@ struct Principal: View {
         } message: {
             Text(m.aBorrar.prefix(5).map { $0.nombre }.joined(separator: "\n"))
         }
+        .alert("Renombrar", isPresented: $m.pedirNombre) {
+            TextField("Nombre", text: $m.nuevoNombre)
+            Button("Renombrar") { m.renombrar() }
+            Button("Cancelar", role: .cancel) { m.renombrando = nil }
+        } message: {
+            Text(m.renombrando?.nombre ?? "")
+        }
     }
 
     var tabla: some View {
@@ -1142,20 +1300,53 @@ struct Principal: View {
             }
         }
         .contextMenu(forSelectionType: Int32.self) { ids in
-            if !ids.isEmpty {
-                Button("Abrir") { m.abrir(ids) }
-                Button("Mostrar en Finder") { m.mostrar(ids) }
-                Button("Vista rápida") { m.ql = m.elegidas(ids).first?.url }
-                Divider()
-                Button("Copiar ruta") { m.copiar(m.elegidas(ids).map { $0.ruta }.joined(separator: "\n")) }
-                Button("Copiar nombre") { m.copiar(m.elegidas(ids).map { $0.nombre }.joined(separator: "\n")) }
-                Divider()
-                Button("Mover a la papelera") { m.pedirBorrado(ids) }
-            }
+            if !ids.isEmpty { MenuArchivo(ids: ids) }
         } primaryAction: { ids in
             m.abrir(ids)
         }
+        .onCopyCommand { m.urls(m.sel).map { NSItemProvider(object: $0 as NSURL) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Menú de clic derecho, como el de Finder.
+struct MenuArchivo: View {
+    @EnvironmentObject var m: Modelo
+    let ids: Set<Int32>
+
+    var body: some View {
+        let primera = m.elegidas(ids).first
+        Button("Abrir") { m.abrir(ids) }
+        if let u = primera?.url {
+            Menu("Abrir con") {
+                let apps = m.apps(para: u)
+                ForEach(apps, id: \.self) { a in
+                    Button(FileManager.default.displayName(atPath: a.path)) { m.abrirCon(ids, a) }
+                }
+                if !apps.isEmpty { Divider() }
+                Button("Otra…") { m.elegirAppYAbrir(ids) }
+            }
+        }
+        Button("Mostrar en Finder") { m.mostrar(ids) }
+        Button("Vista rápida") { m.ql = primera?.url }
+        Button("Obtener información") { m.obtenerInformacion(ids) }
+        Divider()
+        Button("Copiar") { m.copiarArchivos(ids) }
+        Button("Mover a…") { m.copiarA(ids, mover: true) }
+        if ids.count == 1 { Button("Renombrar…") { m.pedirRenombre(ids) } }
+        Button(ids.count == 1 ? "Comprimir" : "Comprimir cada uno (.zip)") { m.comprimir(ids) }
+        Divider()
+        Button("Copiar ruta") { m.copiar(m.elegidas(ids).map { $0.ruta }.joined(separator: "\n")) }
+        Button("Copiar nombre") { m.copiar(m.elegidas(ids).map { $0.nombre }.joined(separator: "\n")) }
+        Button("Abrir carpeta en Terminal") { m.abrirTerminal(ids) }
+        Menu("Compartir") {
+            let servicios = NSSharingService.sharingServices(forItems: m.urls(ids))
+            ForEach(Array(servicios.enumerated()), id: \.offset) { i, s in
+                Button(s.title) { m.compartir(ids, i) }
+            }
+        }
+        Divider()
+        Button("Mover a la papelera") { m.pedirBorrado(ids) }
     }
 }
 
@@ -1173,6 +1364,7 @@ struct BuscadorApp: App {
             CommandMenu("Resultado") {
                 Button("Vista rápida") { m.ql = m.elegidas(m.sel).first?.url }.keyboardShortcut("y")
                 Button("Mostrar en Finder") { m.mostrar(m.sel) }.keyboardShortcut(.return, modifiers: .command)
+                Button("Obtener información") { m.obtenerInformacion(m.sel) }.keyboardShortcut("i")
                 Button("Copiar ruta") { m.copiar(m.elegidas(m.sel).map { $0.ruta }.joined(separator: "\n")) }.keyboardShortcut("c", modifiers: [.command, .shift])
                 Button("Mover a la papelera") { m.pedirBorrado(m.sel) }.keyboardShortcut(.delete, modifiers: .command)
             }
