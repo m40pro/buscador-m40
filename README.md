@@ -9,7 +9,7 @@ Buscador de archivos para macOS al estilo de *Everything* de Windows: encuentra 
 ## Qué hace
 
 - **Índice propio de todo el Mac.** Recorre el disco interno y los discos externos conectados, incluidos los archivos ocultos. No depende de Spotlight.
-- **Tiempo real.** El índice se actualiza solo cuando creas, mueves o borras archivos, y se guarda para que la app abra al instante.
+- **Tiempo real.** El índice se actualiza solo cuando creas, mueves o borras archivos, y se guarda para que la app abra al instante. Al abrirla aplica solo los cambios ocurridos mientras estuvo cerrada, sin volver a recorrer todo el disco (una revisión completa al día, en segundo plano).
 - **Búsqueda tolerante.** No importan las tildes ni las mayúsculas: `cancion` encuentra `Canción`.
 - **Filtros de un clic.** Carpetas, audio, video, imagen, documento, comprimido o app; casillas para mostrar u ocultar archivos ocultos y del sistema.
 - **Vista previa al hacer clic.** Audio y video se reproducen, las imágenes se ven y las carpetas muestran su contenido.
@@ -67,7 +67,7 @@ A file search app for macOS in the spirit of *Everything* for Windows: it finds 
 ### Features
 
 - **Its own index of the whole Mac.** Scans the internal disk and connected external drives, hidden files included. Does not rely on Spotlight.
-- **Real time.** The index updates itself when files are created, moved or deleted, and is saved so the app opens instantly.
+- **Real time.** The index updates itself when files are created, moved or deleted, and is saved so the app opens instantly. On launch it only applies the changes made while it was closed, without rescanning the whole disk (one full check per day, in the background).
 - **Forgiving search.** Accents and case don't matter: `cancion` finds `Canción`.
 - **One-click filters.** Folders, audio, video, image, document, archive or app; toggles for hidden and system files.
 - **Preview on click.** Audio and video play, images display, folders list their contents.
