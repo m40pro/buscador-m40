@@ -518,6 +518,10 @@ final class Motor {
     var stream: FSEventStreamRef?
     var alCambiar: (() -> Void)?
     var alEstado: ((String, Int) -> Void)?
+    var ultimoEvento: FSEventStreamEventId = 0   // último cambio del disco ya aplicado al índice
+    var sucio = false                             // hay cambios sin guardar en el caché
+    var mostrarProgreso = true                    // solo la primera vez (sin índice) se ve el conteo subiendo
+    var temporizador: DispatchSourceTimer?
     static let sistemaTop: Set<String> = ["System", "usr", "bin", "sbin", "private", "cores", "opt", "etc", "var", "tmp"]
 
     var archivoCache: URL {
@@ -545,17 +549,60 @@ final class Motor {
         return r
     }
 
+    /// Al abrir: carga el índice guardado y pide a macOS solo los cambios ocurridos desde la última vez
+    /// (historial de FSEvents). Así no hay que recorrer todo el disco en cada inicio.
     func arrancar() {
         iq.async { [self] in
-            if let c = Indice.cargar(archivoCache) {
+            let d = UserDefaults.standard
+            let guardado = UInt64(d.string(forKey: "ultimoEvento") ?? "") ?? 0
+            let cargado = Indice.cargar(archivoCache)
+            if let c = cargado {
                 ix = c
                 raices = calcularRaices(c)
-                estado("Índice anterior cargado; actualizando…", c.vivos())
                 DispatchQueue.main.async { self.alCambiar?() }
             }
-            iniciarEventos()
-            reindexar()
+            if cargado != nil && guardado > 0 && guardado <= FSEventsGetCurrentEventId() {
+                ultimoEvento = guardado
+                estado("Índice listo · aplicando cambios recientes…", ix.vivos())
+                revisarVolumenes()
+                iniciarEventos(desde: guardado)
+                // Un recorrido completo al día, en segundo plano, por si algo se escapó.
+                if Date().timeIntervalSince1970 - d.double(forKey: "ultimoRecorrido") > 86_400 { reindexar() }
+            } else {
+                ultimoEvento = FSEventsGetCurrentEventId()
+                iniciarEventos(desde: FSEventStreamEventId(kFSEventStreamEventIdSinceNow))
+                reindexar()
+            }
+            iniciarTemporizador()
         }
+    }
+
+    /// Discos externos: se quitan los que ya no están y se vuelven a leer los conectados. Llamar en iq.
+    func revisarVolumenes() {
+        var quitar = false
+        for r in raices where r.1 != "/" { ix.flags[Int(r.0)] |= F.muerto; quitar = true }
+        if quitar { ix.propagarMuertos(); raices = calcularRaices(ix) }
+        for v in Motor.volumenes() where v != "/" { volumenMontado(v) }
+    }
+
+    /// Guarda índice + último evento aplicado. Llamar en iq.
+    func guardarIndice() {
+        if ix.count == 0 { return }
+        ix.guardar(archivoCache)
+        UserDefaults.standard.set(String(ultimoEvento), forKey: "ultimoEvento")
+        sucio = false
+    }
+
+    /// Guarda cada 5 minutos si hubo cambios (por si el Mac se apaga sin cerrar la app).
+    func iniciarTemporizador() {
+        let t = DispatchSource.makeTimerSource(queue: iq)
+        t.schedule(deadline: .now() + 300, repeating: 300)
+        t.setEventHandler { [weak self] in
+            guard let self, self.sucio, !self.escaneando else { return }
+            self.guardarIndice()
+        }
+        t.resume()
+        temporizador = t
     }
 
     /// Recorre todo de nuevo en segundo plano y reemplaza el índice al terminar. Llamar en iq.
@@ -563,6 +610,8 @@ final class Motor {
         if escaneando { return }
         escaneando = true
         pendientes = []
+        mostrarProgreso = ix.count == 0
+        if !mostrarProgreso { estado("Índice listo · revisando el disco en segundo plano…", ix.vivos()) }
         let ex = excl
         sq.async { [self] in
             let nuevo = Indice()
@@ -578,7 +627,8 @@ final class Motor {
                 let p = pendientes
                 pendientes = []
                 if !p.isEmpty { aplicar(p) }
-                nuevo.guardar(archivoCache)
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "ultimoRecorrido")
+                guardarIndice()
                 estado("Índice al día (recorrido en \(seg) s)", nuevo.vivos())
                 DispatchQueue.main.async { self.alCambiar?() }
             }
@@ -632,30 +682,44 @@ final class Motor {
                 else { i.add(par, nb, Int64(st.st_size), mt, fl) }
             }
             cuenta += 1
-            if padre < 0 && cuenta % 50_000 == 0 { estado("Indexando \(ruta)…", i.count) }
+            if padre < 0 && mostrarProgreso && cuenta % 50_000 == 0 { estado("Indexando \(ruta)…", i.count) }
         }
     }
 
     // MARK: eventos en tiempo real
 
-    func iniciarEventos() {
+    func iniciarEventos(desde: FSEventStreamEventId) {
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-        let cb: FSEventStreamCallback = { _, info, _, paths, _, _ in
+        let cb: FSEventStreamCallback = { _, info, n, paths, flags, ids in
             guard let info else { return }
             let yo = Unmanaged<Motor>.fromOpaque(info).takeUnretainedValue()
-            if let arr = unsafeBitCast(paths, to: NSArray.self) as? [String] { yo.eventos(arr) }
+            let arr = (unsafeBitCast(paths, to: NSArray.self) as? [String]) ?? []
+            let perdidos = Int(kFSEventStreamEventFlagMustScanSubDirs) | Int(kFSEventStreamEventFlagUserDropped) |
+                Int(kFSEventStreamEventFlagKernelDropped) | Int(kFSEventStreamEventFlagEventIdsWrapped) | Int(kFSEventStreamEventFlagRootChanged)
+            var rescan = false, fin = false
+            var ultimo: FSEventStreamEventId = 0
+            for k in 0..<n {
+                let f = Int(flags[k])
+                if f & Int(kFSEventStreamEventFlagHistoryDone) != 0 { fin = true; continue }
+                if f & perdidos != 0 { rescan = true }
+                if ids[k] > ultimo { ultimo = ids[k] }
+            }
+            yo.eventos(arr, ultimo: ultimo, rescan: rescan, historiaLista: fin)
         }
         let fl = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
-        guard let s = FSEventStreamCreate(nil, cb, &ctx, ["/"] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.5, fl) else { return }
+        guard let s = FSEventStreamCreate(nil, cb, &ctx, ["/"] as CFArray, desde, 1.5, fl) else { return }
         FSEventStreamSetDispatchQueue(s, iq)
         FSEventStreamStart(s)
         stream = s
     }
 
     /// Llega en iq.
-    func eventos(_ rutas: [String]) {
+    func eventos(_ rutas: [String], ultimo: FSEventStreamEventId = 0, rescan: Bool = false, historiaLista: Bool = false) {
         if escaneando { if pendientes.count < 200_000 { pendientes.append(contentsOf: rutas) } }
-        if aplicar(rutas) { DispatchQueue.main.async { self.alCambiar?() } }
+        if ultimo > ultimoEvento { ultimoEvento = ultimo }
+        if aplicar(rutas) { sucio = true; DispatchQueue.main.async { self.alCambiar?() } }
+        if rescan { reindexar() }
+        if historiaLista && !escaneando { estado("Índice al día", ix.vivos()) }
     }
 
     @discardableResult
@@ -732,12 +796,13 @@ final class Motor {
         let ex = excl
         sq.async { [self] in
             let tmp = Indice()
-            estado("Indexando \(ruta)…", 0)
+            estado("Leyendo \(ruta)…", -1)
             escanear(tmp, ruta: ruta, padre: -1, nombreRaiz: Array(ruta.utf8), ex)
             iq.async { [self] in
                 if raices.contains(where: { $0.1 == ruta }) { return }
                 ix.fusionar(tmp)
                 raices = calcularRaices(ix)
+                sucio = true
                 estado("Disco añadido: \(ruta)", ix.vivos())
                 DispatchQueue.main.async { self.alCambiar?() }
             }
@@ -750,6 +815,7 @@ final class Motor {
             ix.flags[Int(r.0)] |= F.muerto
             ix.propagarMuertos()
             raices = calcularRaices(ix)
+            sucio = true
             estado("Disco retirado: \(ruta)", ix.vivos())
             DispatchQueue.main.async { self.alCambiar?() }
         }
@@ -773,7 +839,7 @@ final class Motor {
         }
     }
 
-    func guardarAhora() { iq.sync { if !escaneando && ix.count > 0 { ix.guardar(archivoCache) } } }
+    func guardarAhora() { iq.sync { if !escaneando { guardarIndice() } } }
 }
 
 // MARK: - Modelo de la ventana
@@ -815,7 +881,7 @@ final class Modelo: ObservableObject {
 
     init() {
         motor.excl = Exclusiones(excluir: exclTxt, noEntrar: paqTxt)
-        motor.alEstado = { [weak self] t, n in self?.estado = t; self?.indexados = n }
+        motor.alEstado = { [weak self] t, n in self?.estado = t; if n >= 0 { self?.indexados = n } }
         motor.alCambiar = { [weak self] in self?.refrescar() }
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] n in
