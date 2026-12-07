@@ -12,7 +12,8 @@ Buscador de archivos para macOS al estilo de *Everything* de Windows: encuentra 
 - **Tiempo real.** El índice se actualiza solo cuando creas, mueves o borras archivos, y se guarda para que la app abra al instante. Al abrirla aplica solo los cambios ocurridos mientras estuvo cerrada, sin volver a recorrer todo el disco (una revisión completa al día, en segundo plano).
 - **Búsqueda tolerante.** No importan las tildes ni las mayúsculas: `cancion` encuentra `Canción`.
 - **Filtros de un clic.** Carpetas, audio, video, imagen, documento, comprimido o app; casillas para mostrar u ocultar archivos ocultos y del sistema.
-- **Vista previa al hacer clic.** Audio y video se reproducen, las imágenes se ven y las carpetas muestran su contenido.
+- **Vista previa al hacer clic.** Audio y video se reproducen, las imágenes se ven y las carpetas muestran su contenido. El panel tiene botones para abrir, mostrar en Finder, compartir (AirDrop, Mensajes, Correo, WhatsApp…) y mover a la papelera.
+- **Teclado como en Finder.** Con un resultado seleccionado, **Espacio** abre y cierra la vista rápida y **Supr (⌫)** pide confirmación para moverlo a la papelera.
 - **Clic derecho, como en Finder:** abrir, abrir con, mostrar en Finder, vista rápida, obtener información, copiar (⌘C, para pegar en cualquier carpeta), mover a…, renombrar, comprimir, copiar ruta o nombre, abrir en Terminal, compartir y mover a la papelera (con confirmación).
 - **Arrastrar y soltar** resultados en cualquier app (DaVinci Resolve, Finder, etc.).
 - **Atajo global ⌘ + Espacio** para mostrar u ocultar la ventana desde cualquier app.
@@ -70,7 +71,8 @@ A file search app for macOS in the spirit of *Everything* for Windows: it finds 
 - **Real time.** The index updates itself when files are created, moved or deleted, and is saved so the app opens instantly. On launch it only applies the changes made while it was closed, without rescanning the whole disk (one full check per day, in the background).
 - **Forgiving search.** Accents and case don't matter: `cancion` finds `Canción`.
 - **One-click filters.** Folders, audio, video, image, document, archive or app; toggles for hidden and system files.
-- **Preview on click.** Audio and video play, images display, folders list their contents.
+- **Preview on click.** Audio and video play, images display, folders list their contents. The panel has buttons to open, show in Finder, share (AirDrop, Messages, Mail, WhatsApp…) and move to Trash.
+- **Finder-style keys.** With a result selected, **Space** opens and closes Quick Look and **Delete (⌫)** asks before moving it to the Trash.
 - **Right click, like in Finder:** open, open with, show in Finder, Quick Look, get info, copy (⌘C, to paste in any folder), move to…, rename, compress, copy path or name, open in Terminal, share and move to Trash (with confirmation).
 - **Drag and drop** results into any app (DaVinci Resolve, Finder, etc.).
 - **Global ⌘ + Space shortcut** to show or hide the window from any app.
