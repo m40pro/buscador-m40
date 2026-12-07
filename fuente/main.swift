@@ -858,7 +858,9 @@ final class Modelo: ObservableObject {
     @Published var orden: [KeyPathComparator<Fila>] = [KeyPathComparator(\Fila.nombre)] { didSet { buscar() } }
     @Published var filas: [Fila] = []
     @Published var total = 0
-    @Published var sel = Set<Int32>()
+    @Published var sel = Set<Int32>() {
+        didSet { if ql != nil, let u = elegidas(sel).first?.url, u != ql { ql = u } }
+    }
     @Published var estado = "Preparando…"
     @Published var indexados = 0
     @Published var ql: URL?
@@ -872,6 +874,7 @@ final class Modelo: ObservableObject {
     @Published var pedirNombre = false
     @Published var nuevoNombre = ""
     var gen = 0
+    var teclas: Any?
     var ultimoRefresco = Date.distantPast
     var refrescoPendiente = false
 
@@ -895,6 +898,31 @@ final class Modelo: ObservableObject {
         }
         if !Atajo.registrar() { estado = "No se pudo registrar ⌘ + Espacio (otra app lo está usando)" }
         motor.arrancar()
+        teclas = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self else { return e }
+            return self.tecla(e) ? nil : e
+        }
+    }
+
+    /// Como en Finder: Espacio abre/cierra la vista rápida y Supr (⌫) pide mover a la papelera.
+    /// Solo con el foco en la lista; mientras se escribe en el buscador las teclas funcionan normal.
+    func tecla(_ e: NSEvent) -> Bool {
+        guard e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+        let k = Int(e.keyCode)
+        let escribiendo = NSApp.keyWindow?.firstResponder is NSText
+        if k == kVK_Space && ql != nil && !escribiendo { ql = nil; return true }
+        guard let w = NSApp.keyWindow, w.sheetParent == nil, !(w is NSPanel), !escribiendo,
+              !sel.isEmpty, !confirmar else { return false }
+        switch k {
+        case kVK_Space:
+            ql = elegidas(sel).first?.url
+            return ql != nil
+        case kVK_Delete, kVK_ForwardDelete:
+            pedirBorrado(sel)
+            return true
+        default:
+            return false
+        }
     }
 
     /// Los cambios del disco llegan a ráfagas: como mucho un refresco cada 2 s.
@@ -1221,12 +1249,9 @@ struct Panel: View {
                     Button("Mostrar en Finder") { m.mostrar([f.id]) }
                 }
                 HStack {
-                    Button("Copiar") { m.copiarArchivos([f.id]) }
-                    Button("Copiar ruta") { m.copiar(f.ruta) }
-                    Button("Vista rápida") { m.ql = f.url }
+                    BotonCompartir(url: f.url).fixedSize()
+                    Button("Mover a la papelera") { m.pedirBorrado([f.id]) }
                 }
-                Button("Renombrar…") { m.pedirRenombre([f.id]) }
-                Button("Mover a la papelera") { m.pedirBorrado([f.id]) }
             }
             .padding(12)
         }
@@ -1238,7 +1263,30 @@ struct Panel: View {
             }
         }
         .onDisappear { player.v?.pause() }
+        .onReceive(m.$ql) { if $0 != nil { player.v?.pause() } }
     }
+}
+
+/// Botón "Compartir" con el selector estándar de macOS (AirDrop, Mensajes, Correo, WhatsApp…).
+struct BotonCompartir: NSViewRepresentable {
+    let url: URL
+    final class Coord: NSObject {
+        var url: URL?
+        @objc func pulsar(_ b: NSButton) {
+            guard let u = url else { return }
+            NSSharingServicePicker(items: [u]).show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        }
+    }
+    func makeCoordinator() -> Coord { Coord() }
+    func makeNSView(context: Context) -> NSButton {
+        let b = NSButton(title: "Compartir", target: context.coordinator, action: #selector(Coord.pulsar(_:)))
+        b.bezelStyle = .rounded
+        b.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Compartir")
+        b.imagePosition = .imageLeading
+        context.coordinator.url = url
+        return b
+    }
+    func updateNSView(_ b: NSButton, context: Context) { context.coordinator.url = url }
 }
 
 struct Ajustes: View {
