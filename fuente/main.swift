@@ -1118,6 +1118,13 @@ final class Modelo: ObservableObject {
         if i < s.count { s[i].perform(withItems: u) }
     }
 
+    /// El mismo sonido que usa Finder al mandar algo a la papelera (si los efectos de sonido del sistema están activos).
+    static func sonidoPapelera() {
+        let ui = UserDefaults(suiteName: "com.apple.systemsound")?.object(forKey: "com.apple.sound.uiaudio.enabled") as? Int ?? 1
+        guard ui != 0 else { return }
+        let r = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder/move to trash.aif"
+        NSSound(contentsOfFile: r, byReference: true)?.play()
+    }
     func pedirBorrado(_ ids: Set<Int32>) {
         aBorrar = elegidas(ids)
         if !aBorrar.isEmpty { confirmar = true }
@@ -1129,6 +1136,7 @@ final class Modelo: ObservableObject {
             do { try FileManager.default.trashItem(at: f.url, resultingItemURL: nil); rutas.append(f.ruta) } catch { fallos += 1 }
         }
         aBorrar = []
+        if !rutas.isEmpty { Modelo.sonidoPapelera() }
         if fallos > 0 { estado = "No se pudieron mover \(fallos) elemento(s) a la papelera (protegidos o sin permiso)" }
         if !rutas.isEmpty { motor.iq.async { self.motor.eventos(rutas) } }
     }
@@ -1373,7 +1381,7 @@ struct Principal: View {
         .sheet(isPresented: $m.ajustes) { Ajustes().environmentObject(m) }
         .quickLookPreview($m.ql)
         .alert("¿Mover \(m.aBorrar.count) elemento(s) a la papelera?", isPresented: $m.confirmar) {
-            Button("Mover a la papelera", role: .destructive) { m.borrar() }
+            Button("Mover a la papelera") { m.borrar() }.keyboardShortcut(.defaultAction)
             Button("Cancelar", role: .cancel) { m.aBorrar = [] }
         } message: {
             Text(m.aBorrar.prefix(5).map { $0.nombre }.joined(separator: "\n"))
